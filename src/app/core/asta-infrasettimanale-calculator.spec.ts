@@ -1,4 +1,8 @@
-import { calcolaFaseInfrasettimanale, calcolaInfoFaseInfrasettimanale } from './asta-infrasettimanale-calculator';
+import {
+  calcolaFaseInfrasettimanale,
+  calcolaInfoFaseInfrasettimanale,
+  eAstaInSospeso,
+} from './asta-infrasettimanale-calculator';
 import { AstaInfrasettimanaleConfig } from './models';
 
 /**
@@ -93,5 +97,53 @@ describe('calcolaInfoFaseInfrasettimanale', () => {
       fine: CONFIG.inizioChiamata,
       faseSuccessiva: 'chiamata',
     });
+  });
+});
+
+describe('eAstaInSospeso', () => {
+  // martedì 24 novembre 2026, durante la chiamata
+  const CHIAMATA = new Date('2026-11-24T15:15:00+01:00');
+
+  it('non lo è finché non inizia la chiamata successiva, anche in fase "assegnazione"', () => {
+    expect(eAstaInSospeso(CONFIG, CHIAMATA, new Date('2026-11-24T20:00:00+01:00'))).toBeFalse();
+    expect(eAstaInSospeso(CONFIG, CHIAMATA, new Date('2026-12-01T09:59:00+01:00'))).toBeFalse();
+  });
+
+  it('lo diventa appena inizia la chiamata del ciclo successivo', () => {
+    expect(eAstaInSospeso(CONFIG, CHIAMATA, new Date('2026-12-01T10:00:00+01:00'))).toBeTrue();
+    expect(eAstaInSospeso(CONFIG, CHIAMATA, new Date('2026-12-01T13:40:00+01:00'))).toBeTrue();
+  });
+
+  it('resta tale anche a distanza di settimane, in qualunque fase', () => {
+    expect(eAstaInSospeso(CONFIG, CHIAMATA, new Date('2026-12-16T05:00:00+01:00'))).toBeTrue();
+  });
+
+  it('una chiamata fatta nel minuto di apertura appartiene al ciclo in corso', () => {
+    const allApertura = new Date('2026-12-01T10:00:30+01:00');
+    expect(eAstaInSospeso(CONFIG, allApertura, new Date('2026-12-01T10:05:00+01:00'))).toBeFalse();
+  });
+
+  it('non sbaglia nella settimana del ritorno all’ora solare', () => {
+    // chiamata alle 10:30 con ora legale, letta il lunedì dopo con ora solare
+    const chiamata = new Date('2026-10-20T10:30:00+02:00');
+    expect(eAstaInSospeso(CONFIG, chiamata, new Date('2026-10-26T12:00:00+01:00'))).toBeFalse();
+  });
+
+  it('non sbaglia nella settimana del passaggio all’ora legale', () => {
+    // chiamata di un ciclo precedente, 30 minuti prima dell'apertura di quello in corso
+    const chiamata = new Date('2027-03-23T09:30:00+01:00');
+    expect(eAstaInSospeso(CONFIG, chiamata, new Date('2027-03-29T12:00:00+02:00'))).toBeTrue();
+  });
+
+  it('con il ciclo disabilitato ogni asta ancora aperta è in sospeso', () => {
+    const disabilitata = { ...CONFIG, abilitata: false };
+    expect(eAstaInSospeso(disabilitata, CHIAMATA, new Date('2026-11-24T16:00:00+01:00'))).toBeTrue();
+  });
+
+  it('senza configurazione o senza orario di chiamata non lo è', () => {
+    const adesso = new Date('2026-12-01T13:40:00+01:00');
+    expect(eAstaInSospeso(undefined, CHIAMATA, adesso)).toBeFalse();
+    // serverTimestamp non ancora risolto: l'asta è appena stata creata
+    expect(eAstaInSospeso(CONFIG, null, adesso)).toBeFalse();
   });
 });

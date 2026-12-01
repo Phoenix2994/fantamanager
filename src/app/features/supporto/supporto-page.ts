@@ -593,7 +593,7 @@ export class SupportoPage {
         icona: 'how_to_vote',
         titolo: `Fase 4 — Assegnazione admin (da ${formatMomento(c.inizioAssegnazione)})`,
         descrizione:
-          'L’admin vede tutte le buste presentate con una proposta automatica di assegnazione (la busta più alta, oppure l’ultimo rilancio se non è arrivata nessuna busta), ma può sempre correggere squadra e prezzo a mano prima di confermare: non c’è mai un’assegnazione automatica silenziosa. Una volta assegnato, il giocatore entra subito nella rosa della squadra vincitrice; come ogni acquisto, resta annullabile dall’admin da Storico.',
+          'L’admin vede tutte le buste presentate con una proposta automatica di assegnazione (la busta più alta, oppure l’ultimo rilancio se non è arrivata nessuna busta), ma può sempre correggere squadra e prezzo a mano prima di confermare: non c’è mai un’assegnazione automatica silenziosa. Una volta assegnato, il giocatore entra subito nella rosa della squadra vincitrice; come ogni acquisto, resta annullabile dall’admin da Storico. Se un’asta non viene confermata prima della chiamata successiva, resta "In attesa di conferma": non si può più rilanciare né toccare le buste, e l’admin può assegnarla o chiuderla in qualunque momento dalla sezione "Da confermare".',
       },
     ];
     return {

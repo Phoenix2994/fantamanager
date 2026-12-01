@@ -121,13 +121,26 @@ const GIORNI_LABEL = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì
           </div>
         </div>
 
+        @if (isAdmin() && asteInSospeso().length > 0) {
+          <section class="admin-assegnazione">
+            <h2>Da confermare</h2>
+            <p class="intro">
+              Aste di un ciclo precedente mai confermate: assegnale o chiudile. Le squadre non
+              possono più rilanciare né modificare le buste.
+            </p>
+            @for (a of asteInSospeso(); track a.id) {
+              <app-asta-infrasettimanale-assegnazione-card [asta]="a" fase="assegnazione" />
+            }
+          </section>
+        }
+
         @if (isAdmin() && (fase() === 'assegnazione' || fase() === 'buste')) {
           <section class="admin-assegnazione">
             <h2>{{ fase() === 'buste' ? 'Eleggibilità buste' : 'Assegnazione admin' }}</h2>
-            @if (asteAperte().length === 0) {
+            @if (asteCorrenti().length === 0) {
               <p class="empty-state">Nessuna asta da assegnare al momento.</p>
             } @else {
-              @for (a of asteAperte(); track a.id) {
+              @for (a of asteCorrenti(); track a.id) {
                 <app-asta-infrasettimanale-assegnazione-card [asta]="a" [fase]="fase()" />
               }
             }
@@ -170,7 +183,7 @@ const GIORNI_LABEL = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì
                 <button
                   type="button"
                   class="g-card"
-                  [class.mine]="a.rilanciatoDaTeamId === miaSquadra()!.id"
+                  [class.mine]="inVantaggio(a)"
                   (click)="apriFoglio(a)"
                 >
                   <div class="chips">
@@ -180,11 +193,13 @@ const GIORNI_LABEL = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì
                   </div>
                   <span class="g-name">{{ a.giocatoreNome }}</span>
                   <span class="g-price">{{ a.prezzoAttuale | number: '1.2-2' }} €</span>
-                  <span class="leader-pill" [class.mine]="a.rilanciatoDaTeamId === miaSquadra()!.id">
+                  <span class="leader-pill" [class.mine]="inVantaggio(a)">
                     {{
-                      a.rilanciatoDaTeamId === miaSquadra()!.id
-                        ? 'Sei in vantaggio'
-                        : a.rilanciatoDaTeamName
+                      inSospeso(a)
+                        ? 'In attesa di conferma'
+                        : inVantaggio(a)
+                          ? 'Sei in vantaggio'
+                          : a.rilanciatoDaTeamName
                     }}
                   </span>
                 </button>
@@ -207,22 +222,28 @@ const GIORNI_LABEL = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì
                 {{ a.squadra }} · Q. {{ a.quotazione }}
               </div>
               <div class="sh-price">{{ a.prezzoAttuale | number: '1.2-2' }} €</div>
-              <span class="leader-pill" [class.mine]="a.rilanciatoDaTeamId === miaSquadra()!.id">
+              <span class="leader-pill" [class.mine]="inVantaggio(a)">
                 {{
-                  a.rilanciatoDaTeamId === miaSquadra()!.id
-                    ? 'Sei in vantaggio'
-                    : 'Rilancia ' + a.rilanciatoDaTeamName
+                  inSospeso(a)
+                    ? 'Ultimo rilancio ' + a.rilanciatoDaTeamName
+                    : inVantaggio(a)
+                      ? 'Sei in vantaggio'
+                      : 'Rilancia ' + a.rilanciatoDaTeamName
                 }}
               </span>
 
-              @if (fase() === 'buste') {
+              @if (fase() === 'buste' && !inSospeso(a)) {
                 <p class="eleggibili-pubblico">
                   <mat-icon>how_to_vote</mat-icon>
                   Eleggibili alle buste: {{ nomiEleggibili(a).join(', ') }}
                 </p>
               }
 
-              @if (fase() === 'chiamata' || fase() === 'soloRilanci') {
+              @if (inSospeso(a)) {
+                <p class="hint">
+                  Asta di un ciclo precedente: è in attesa che l'admin confermi l'assegnazione.
+                </p>
+              } @else if (fase() === 'chiamata' || fase() === 'soloRilanci') {
                 <div class="bid-row">
                   @for (inc of incrementi; track inc) {
                     <button
@@ -601,6 +622,23 @@ export class AstaInfrasettimanalePage {
     initialValue: [] as AstaInfrasettimanale[],
   });
 
+  private readonly idInSospeso = toSignal(this.astaInfraService.idInSospeso$, {
+    initialValue: new Set<string>() as ReadonlySet<string>,
+  });
+  /** Aste rimaste da un ciclo precedente: all'admin compaiono in "Da confermare" in ogni fase */
+  readonly asteInSospeso = computed(() => this.asteAperte().filter((a) => this.inSospeso(a)));
+  /** Aste del ciclo in corso */
+  readonly asteCorrenti = computed(() => this.asteAperte().filter((a) => !this.inSospeso(a)));
+
+  inSospeso(a: AstaInfrasettimanale): boolean {
+    return this.idInSospeso().has(a.id);
+  }
+
+  /** true se la mia squadra è l'ultima rilanciante su un'asta ancora in gioco */
+  inVantaggio(a: AstaInfrasettimanale): boolean {
+    return !this.inSospeso(a) && a.rilanciatoDaTeamId === this.miaSquadra()?.id;
+  }
+
   /** true se l'utente ha effettuato il login come admin — mostra il pannello di assegnazione */
   readonly isAdmin = toSignal(this.authService.isAdmin$, { initialValue: false });
 
@@ -676,7 +714,13 @@ export class AstaInfrasettimanalePage {
       computed(() => {
         const a = this.astaSelezionata();
         const squadra = this.miaSquadra();
-        if (!a || !squadra || this.fase() !== 'buste' || !this.eleggibileBusta(a)) {
+        if (
+          !a ||
+          !squadra ||
+          this.fase() !== 'buste' ||
+          this.inSospeso(a) ||
+          !this.eleggibileBusta(a)
+        ) {
           return null;
         }
         return { astaId: a.id, teamId: squadra.id, giocatori: this.mieiGiocatori() };

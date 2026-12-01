@@ -1,5 +1,7 @@
 import { AstaInfrasettimanaleConfig, MomentoSettimanale } from './models';
 
+const MINUTI_SETTIMANA = 7 * 24 * 60;
+
 /** Le 4 fasi del ciclo, più "disabilitata" quando l'admin ha spento il prossimo ciclo */
 export type FaseInfrasettimanale =
   | 'disabilitata'
@@ -37,6 +39,35 @@ function componentiRoma(now: Date): { giorno: number; minutiNelGiorno: number } 
 function minutoDellaSettimana(now: Date): number {
   const { giorno, minutiNelGiorno } = componentiRoma(now);
   return giorno * 24 * 60 + minutiNelGiorno;
+}
+
+/**
+ * L'ora segnata dagli orologi di Roma in quell'istante, espressa in minuti
+ * come se fosse UTC: serve a confrontare due istanti distanti giorni senza che
+ * il cambio ora legale/solare nel mezzo sposti il risultato di un'ora.
+ */
+function minutiOrologioRoma(istante: Date): number {
+  const parti = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Europe/Rome',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    hour12: false,
+  }).formatToParts(istante);
+  const valore = (tipo: Intl.DateTimeFormatPartTypes) =>
+    Number(parti.find((p) => p.type === tipo)!.value);
+
+  return (
+    Date.UTC(
+      valore('year'),
+      valore('month') - 1,
+      valore('day'),
+      valore('hour') % 24,
+      valore('minute'),
+    ) / 60_000
+  );
 }
 
 /** Stesso calcolo, ma per un confine configurato (giorno + "HH:mm") invece che per un istante reale */
@@ -78,6 +109,34 @@ export function calcolaFaseInfrasettimanale(
   // adesso >= inizioAssegnazione, oppure prima di inizioChiamata: stessa fase,
   // solo "srotolata" sull'altro lato del confine di fine settimana
   return 'assegnazione';
+}
+
+/**
+ * true se un'asta ancora aperta appartiene a un ciclo ormai superato: l'admin
+ * non l'ha confermata prima che iniziasse la chiamata successiva. Va solo
+ * assegnata o chiusa — niente più rilanci né buste. Con il ciclo disabilitato
+ * vale per ogni asta aperta, dato che non c'è più una fase in cui gestirla.
+ *
+ * `chiamataIl` assente = serverTimestamp non ancora risolto, quindi asta
+ * appena creata.
+ */
+export function eAstaInSospeso(
+  config: AstaInfrasettimanaleConfig | undefined,
+  chiamataIl: Date | null | undefined,
+  now: Date,
+): boolean {
+  if (!config || !chiamataIl) {
+    return false;
+  }
+  if (!config.abilitata) {
+    return true;
+  }
+  const minutiDaInizioCiclo =
+    (minutoDellaSettimana(now) - minutoDelConfine(config.inizioChiamata) + MINUTI_SETTIMANA) %
+    MINUTI_SETTIMANA;
+  const inizioCiclo = minutiOrologioRoma(now) - minutiDaInizioCiclo;
+
+  return minutiOrologioRoma(chiamataIl) < inizioCiclo;
 }
 
 /** Fase corrente, più quando finisce e quale fase segue — per mostrarlo in UI (vedi asta-infrasettimanale-page.ts) */

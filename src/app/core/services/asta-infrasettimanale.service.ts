@@ -30,6 +30,7 @@ import {
 import {
   calcolaFaseInfrasettimanale,
   calcolaInfoFaseInfrasettimanale,
+  eAstaInSospeso,
   FaseInfrasettimanale,
   InfoFaseInfrasettimanale,
 } from '../asta-infrasettimanale-calculator';
@@ -53,6 +54,9 @@ import { LeagueService } from './league.service';
 import { UndoService } from './undo.service';
 
 export type { FaseInfrasettimanale, InfoFaseInfrasettimanale, LimiteBusteInput };
+
+const ERRORE_IN_SOSPESO =
+  'Quest’asta è di un ciclo precedente ed è in attesa di conferma dell’admin.';
 
 /**
  * Gestione delle aste infrasettimanali: a differenza dell'asta di settembre
@@ -98,6 +102,26 @@ export class AstaInfrasettimanaleService {
     this.leagueService.astaInfrasettimanaleConfig$,
     timer(0, 30_000),
   ]).pipe(map(([config]) => calcolaInfoFaseInfrasettimanale(config, new Date())));
+
+  /**
+   * Id delle aste aperte rimaste da un ciclo precedente (vedi eAstaInSospeso):
+   * l'admin può ancora confermarle, le squadre non possono più agirci.
+   * Ricalcolato ogni 30 secondi come fase$.
+   */
+  readonly idInSospeso$: Observable<ReadonlySet<string>> = combineLatest([
+    this.leagueService.astaInfrasettimanaleConfig$,
+    this.aperte$,
+    timer(0, 30_000),
+  ]).pipe(
+    map(([config, aste]) => {
+      const adesso = new Date();
+      return new Set(
+        aste
+          .filter((a) => eAstaInSospeso(config, a.timestampChiamata?.toDate(), adesso))
+          .map((a) => a.id),
+      );
+    }),
+  );
 
   /**
    * Chiama uno svincolato a 0,10 €: il chiamante diventa da subito
@@ -198,10 +222,8 @@ export class AstaInfrasettimanaleService {
       );
     }
 
-    const fase = calcolaFaseInfrasettimanale(
-      await firstValueFrom(this.leagueService.astaInfrasettimanaleConfig$),
-      new Date(),
-    );
+    const config = await firstValueFrom(this.leagueService.astaInfrasettimanaleConfig$);
+    const fase = calcolaFaseInfrasettimanale(config, new Date());
     const astaRef = doc(this.firestore, `asteInfrasettimanali/${astaId}`);
 
     await runTransaction(this.firestore, async (tx) => {
@@ -209,6 +231,9 @@ export class AstaInfrasettimanaleService {
       const asta = snap.data() as AstaInfrasettimanale | undefined;
       if (!asta || asta.chiusa) {
         throw new Error('Questa asta non è più aperta.');
+      }
+      if (eAstaInSospeso(config, asta.timestampChiamata?.toDate(), new Date())) {
+        throw new Error(ERRORE_IN_SOSPESO);
       }
       if (Math.abs(asta.prezzoAttuale - prezzoAtteso) > 1e-9) {
         throw new Error(`Prezzo già cambiato a ${asta.prezzoAttuale.toFixed(2)} €: riprova`);
@@ -289,6 +314,7 @@ export class AstaInfrasettimanaleService {
     importo: number,
     giocatoriInRosa: number,
   ): Promise<void> {
+    await this.verificaNonInSospeso(astaId);
     const info = await this.infoLimiteBuste(astaId, teamId, giocatoriInRosa);
     if (!puoInviareBusta(info)) {
       const slotNuovi = slotNuoveBusteDisponibili(giocatoriInRosa, info.astePosseduteAltrove);
@@ -308,7 +334,20 @@ export class AstaInfrasettimanaleService {
 
   /** Ritira la busta della squadra per un'asta */
   async ritiraBusta(astaId: string, teamId: string): Promise<void> {
+    await this.verificaNonInSospeso(astaId);
     await deleteDoc(doc(this.firestore, `asteInfrasettimanali/${astaId}/buste/${teamId}`));
+  }
+
+  /** Le buste di un'asta in sospeso sono congelate: l'admin deve decidere su quelle rimaste */
+  private async verificaNonInSospeso(astaId: string): Promise<void> {
+    const [config, snap] = await Promise.all([
+      firstValueFrom(this.leagueService.astaInfrasettimanaleConfig$),
+      getDoc(doc(this.firestore, `asteInfrasettimanali/${astaId}`)),
+    ]);
+    const asta = snap.data() as AstaInfrasettimanale | undefined;
+    if (eAstaInSospeso(config, asta?.timestampChiamata?.toDate(), new Date())) {
+      throw new Error(ERRORE_IN_SOSPESO);
+    }
   }
 
   /**
